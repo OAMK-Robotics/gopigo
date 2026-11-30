@@ -9,7 +9,7 @@ import paho.mqtt.client as mqtt
 class GopigoMQTTClient:
 
     def __init__(self, broker_host, broker_port=None, username=None, password=None, client_id="gopigo-client"):
-        
+
         self.broker_host = broker_host
         self.broker_port = broker_port
         self.username = username
@@ -68,7 +68,7 @@ class GopigoMQTTClient:
 
         if self.username and self.password:
             self.client.username_pw_set(
-                self.username, 
+                self.username,
                 self.password
             )
 
@@ -112,6 +112,7 @@ class GopigoMQTTClient:
             print(json.dumps(payload, indent=4))
 
             # add message to queue for main program
+            # (payload may be a dict, or a bare value like 1 from the UR)
             self.message_queue.put({
                 "topic": msg.topic,
                 "payload": payload
@@ -124,25 +125,46 @@ class GopigoMQTTClient:
     def handle_message(self, topic, payload):
 
         if topic == "restaurant/ur/events/drink-ready":
-            order_id = payload.get("order_id")
-            data = payload.get("data", {})
+
+            if isinstance(payload, dict):
+                order_id = payload.get("order_id")
+                data = payload.get("data", {})
+                if not isinstance(data, dict):
+                    data = {}
+                table_id = data.get("table_id")
+            else:
+                # UR sent a bare value like 1 or "2": treat it as the table number
+                data = {}
+                table_id = payload
+                order_id = int(time.time())  # generated order id
+
+            # accept 1, "1" or 1.0, otherwise None
+            try:
+                table_id = int(table_id)
+            except (TypeError, ValueError):
+                table_id = None
+
             print(f"Drink ready for order {order_id}")
-            print(f"Table: {data.get('table_id')}")
+            print(f"Table: {table_id}")
             print(f"Product: {data.get('product_id')}")
             print(f"Pickup location: {data.get('pickup_location')}")
 
             return {
                 "event": "drink-ready",
                 "order_id": order_id,
-                "table_id": data.get("table_id"),
+                "table_id": table_id,
                 "product_id": data.get("product_id"),
-                "pickup_location": data.get("pickup_location")
             }
 
         # tello topics
         elif topic == "restaurant/tello/events/customer-detected":
+            if not isinstance(payload, dict):
+                print("Ignoring non-object payload on customer-detected")
+                return None
             order_id = payload.get("order_id")
             data = payload.get("data", {})
+            if not isinstance(data, dict):
+                data = {}
             print(f"Customer detected for order {order_id}")
             return {
                 "event": "customer-detected",
@@ -151,6 +173,9 @@ class GopigoMQTTClient:
             }
 
         elif topic == "restaurant/tello/events/order-completed":
+            if not isinstance(payload, dict):
+                print("Ignoring non-object payload on order-completed")
+                return None
             order_id = payload.get("order_id")
             print(f"Order {order_id} completed")
             return {
@@ -277,4 +302,3 @@ class GopigoMQTTClient:
         self.client.loop_stop()
 
         print("Disconnected from MQTT broker")
-
